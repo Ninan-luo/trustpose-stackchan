@@ -44,9 +44,13 @@ public:
     void setNadeMotions(const MotionSequence* motions, uint8_t motionCount);
     void useDefaultNadeMotions();
     void onNade(NadeCallback cb) { nadeCb_ = cb; }
+    void setNadeSensorEnabled(bool enabled) { nadeSensorEnabled_ = enabled; }
+    void setSpeakingMotionEnabled(bool enabled) { speakingMotionEnabled_ = enabled; }
 
 private:
     bool enabled_;
+    bool nadeSensorEnabled_;
+    bool speakingMotionEnabled_;
     HardwareAdapter* hardware_;
     int16_t pitchHome_;
     NadeCallback nadeCb_;

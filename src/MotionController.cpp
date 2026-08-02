@@ -56,6 +56,8 @@ const MotionSequence kDefaultNadeMotions[] = {
 
 MotionController::MotionController()
     : enabled_(false),
+      nadeSensorEnabled_(true),
+      speakingMotionEnabled_(true),
       hardware_(nullptr),
       pitchHome_(200),
       nadeCb_(nullptr),
@@ -150,7 +152,7 @@ bool MotionController::triggerNadeMotion() {
 }
 
 void MotionController::pollNadeSensor() {
-    if (!enabled_ || !hardware_) return;
+    if (!enabled_ || !hardware_ || !nadeSensorEnabled_) return;
     if (hardware_->consumeNadeEvent()) {
         triggerNadeMotion();
     }
@@ -178,6 +180,12 @@ void MotionController::updateNadeMotion() {
 }
 
 void MotionController::updateSpeakingMotion(bool speaking) {
+    if (!speakingMotionEnabled_) {
+        wasSpeaking_ = speaking;
+        pendingStop_ = false;
+        return;
+    }
+
     if (!enabled_ || nadeActive_) {
         wasSpeaking_ = speaking;
         return;

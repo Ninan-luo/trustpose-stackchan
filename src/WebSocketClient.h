@@ -54,6 +54,7 @@ public:
     void onFace(FaceCallback cb) { faceCb_ = cb; }
     void onToolCall(ToolCallCallback cb) { toolCallCb_ = cb; }
     void onVision(VisionCallback cb) { visionCb_ = cb; }
+    void onError(TextCallback cb) { errorCb_ = cb; }
 
     bool configureAudioUpload(const AudioFrameProvider& provider, size_t frameSamples,
                               uint32_t slowBackoffMs,
@@ -99,6 +100,7 @@ private:
     FaceCallback faceCb_;
     ToolCallCallback toolCallCb_;
     VisionCallback visionCb_;
+    TextCallback errorCb_;
 
     int16_t* audioTxBuf_;
     uint8_t* audioTxEncodedBuf_;

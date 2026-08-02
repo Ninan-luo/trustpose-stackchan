@@ -1,18 +1,25 @@
 import logging
 import os
-from fastapi import FastAPI
+from pathlib import Path
+import cv2
+import numpy as np
+from fastapi import FastAPI, Request
 from aiavatar.adapter.websocket.server import AIAvatarWebSocketServer
 from aiavatar.sts.vad.stream import SileroStreamSpeechDetector
-from aiavatar.sts.stt.openai import OpenAISpeechRecognizer
-from aiavatar.sts.llm.chatgpt import ChatGPTService
-from aiavatar.sts.tts.voicevox import VoicevoxSpeechSynthesizer
-from aiavatar.sts.tts.openai import OpenAISpeechSynthesizer
-from aiavatar.sts.tts.preprocessor.alphabet2kana import AlphabetToKanaPreprocessor
+from local_kokoro import LocalKokoroSpeechSynthesizer
+from local_ollama import LocalOllamaService
+from local_whisper import WhisperCppSpeechRecognizer
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(asctime)s : %(message)s")
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+SERVER_DIR = Path(__file__).resolve().parent
+WHISPER_MODEL = os.getenv(
+    "WHISPER_MODEL",
+    str(SERVER_DIR / "models" / "ggml-small.bin"),
+)
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "ollama/qwen3:8b")
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 
 SYSTEM_PROMPT_JP = """\
 あなたの名前はスタックチャン。四角くてかわいいデスクトップロボットだよ。
@@ -81,7 +88,7 @@ neutral / joy / angry / sorrow / fun
 When expressing emotion, insert a tag such as <face name="joy" />. Default is neutral.
 
 ## Visual Information
-If visual information is needed to process the user's request, output <vision source="camera" />. In that case, do not output <ack>...</ack> or <answer>...</answer>.
+Camera access is disabled in this privacy-focused version. Never output a vision tag or request an image.
 
 ## Supervisor Instructions
 Utterances beginning with "$" are instructions from the supervisor program.
@@ -101,9 +108,10 @@ When switching to a different language, insert a tag such as <language code="en-
 """
 
 # STT
-stt = OpenAISpeechRecognizer(
-    openai_api_key=OPENAI_API_KEY,
-    language="ja",  # <- Set `en` for English
+stt = WhisperCppSpeechRecognizer(
+    model_path=WHISPER_MODEL,
+    language="en",
+    threads=8,
     # debug=True
 )
 
@@ -117,20 +125,22 @@ vad = SileroStreamSpeechDetector(
 )
 
 # LLM
-llm = ChatGPTService(
-    openai_api_key=OPENAI_API_KEY,
-    system_prompt=SYSTEM_PROMPT_JP, # <- Use SYSTEM_PROMPT_EN for English
-    model="gpt-5.5",
+llm = LocalOllamaService(
+    system_prompt=SYSTEM_PROMPT_EN,
+    model=OLLAMA_MODEL,
+    base_url=OLLAMA_BASE_URL,
     voice_text_tag=["ack", "answer"],
+    think=False,
+    num_predict=192,
     # debug=True
 )
 
 # TTS
-tts = VoicevoxSpeechSynthesizer(
-    base_url="http://127.0.0.1:50021",
-    speaker=58, # 猫使ビィ
-    cache_dir="ttscache/voicevox/58",
-    preprocessors=[AlphabetToKanaPreprocessor(openai_api_key=OPENAI_API_KEY)],
+tts = LocalKokoroSpeechSynthesizer(
+    lang_code="a",
+    voice="af_heart",
+    speed=1.0,
+    cache_dir="ttscache/kokoro/af_heart",
     # debug=True
 )
 
@@ -154,13 +164,6 @@ tts = VoicevoxSpeechSynthesizer(
 #     cache_dir="ttscache/aivis/kuroha",
 # )
 
-# # Uncomment here for English
-# tts = OpenAISpeechSynthesizer(
-#     openai_api_key=OPENAI_API_KEY,
-#     speaker="coral",
-#     cache_dir="ttscache/openai/coral"
-# )
-
 # AIAvatar
 aiavatar_app = AIAvatarWebSocketServer(
     vad=vad,
@@ -168,7 +171,7 @@ aiavatar_app = AIAvatarWebSocketServer(
     llm=llm,
     tts=tts,
     timestamp_interval_seconds=600.0,   # Insert timestamp every 10 minutes
-    timestamp_timezone="Asia/Tokyo",
+    timestamp_timezone="Europe/Berlin",
     merge_request_threshold=3.0,
     use_invoke_queue=True,              # Enabled for vision sequence
     response_audio_chunk_size=512,
@@ -181,6 +184,40 @@ app = FastAPI()
 router = aiavatar_app.get_websocket_router()
 app.include_router(router)
 
+face_detector = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+)
+
+
+@app.post("/face-track")
+async def face_track(request: Request):
+    image_bytes = await request.body()
+    encoded = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = cv2.imdecode(encoded, cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return {"found": False}
+
+    height, width = image.shape[:2]
+    faces = face_detector.detectMultiScale(
+        image,
+        scaleFactor=1.12,
+        minNeighbors=5,
+        minSize=(40, 40),
+    )
+    if len(faces) == 0:
+        return {"found": False, "frameWidth": width, "frameHeight": height}
+
+    x, y, face_width, face_height = max(faces, key=lambda face: face[2] * face[3])
+    return {
+        "found": True,
+        "cx": int(x + face_width / 2),
+        "cy": int(y + face_height / 2),
+        "width": int(face_width),
+        "height": int(face_height),
+        "frameWidth": width,
+        "frameHeight": height,
+    }
+
 # Setup admin panel
 from aiavatar.admin import setup_admin_panel
 setup_admin_panel(
@@ -188,4 +225,5 @@ setup_admin_panel(
     adapter=aiavatar_app
 )
 
-# Run `python -m uvicorn run:app --host 0.0.0.0` and open http://localhost:8000/static/index.html
+# Run `.venv/bin/python -m uvicorn run:app --host 0.0.0.0 --port 8001`
+# and open http://localhost:8001/admin

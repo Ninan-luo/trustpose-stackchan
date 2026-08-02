@@ -22,6 +22,7 @@ AIAvatar::AIAvatar()
       pttSendPending_(false),
       visionRequestPending_(false),
       wsStopPending_(false),
+      visionEnabled_(true),
       stackChanHardwareEnabled_(false),
       wifiStarted_(false),
       speakerReady_(false),
@@ -62,6 +63,7 @@ AIAvatar::AIAvatar()
       userToolCallCb_(nullptr),
       userAcceptedCb_(nullptr),
       userNadeCb_(nullptr),
+      userErrorCb_(nullptr),
       userOverlayCb_(nullptr) {}
 
 bool AIAvatar::useStackChan() {
@@ -249,6 +251,7 @@ bool AIAvatar::beginNormal() {
     ws_.onToolCall(AIAvatar::onToolCallStatic);
     ws_.onVision(AIAvatar::onVisionStatic);
     ws_.onAccepted(AIAvatar::onAcceptedStatic);
+    ws_.onError(AIAvatar::onErrorStatic);
     ws_.begin(config_.wsHost, config_.wsPort, config_.wsPath, config_.userId,
               config_.wsReconnectIntervalMs, config_.channel);
     websocketReady_ = true;
@@ -398,6 +401,7 @@ void AIAvatar::beginDeferredWebSocket() {
     ws_.onToolCall(AIAvatar::onToolCallStatic);
     ws_.onVision(AIAvatar::onVisionStatic);
     ws_.onAccepted(AIAvatar::onAcceptedStatic);
+    ws_.onError(AIAvatar::onErrorStatic);
     ws_.begin(config_.wsHost, config_.wsPort, config_.wsPath, config_.userId,
               config_.wsReconnectIntervalMs, config_.channel);
     websocketReady_ = true;
@@ -486,6 +490,26 @@ void AIAvatar::endPushToTalk() {
         Serial.println("[AIAvatar] PTT end no data");
     }
     display_.setDirty();
+}
+
+void AIAvatar::cancelInteraction() {
+    resetSleepTimer("cancel interaction");
+
+    // Discard local audio before the WebSocket task can send it.
+    pushToTalkActive_ = false;
+    pttSendPending_ = false;
+    pttBufPos_ = 0;
+    mic_.clearQueue();
+    visualEffects_.clearVoiceDetected();
+
+    // Cancel queued local requests and stop active server/playback work.
+    if (invokeTextQueue_) xQueueReset(invokeTextQueue_);
+    visionRequestPending_ = false;
+    serverProcessing_ = false;
+    if (speakerReady_) speaker_.requestImmediateStop();
+    wsStopPending_ = true;
+    display_.setDirty();
+    Serial.println("[AIAvatar] interaction cancelled; pending audio discarded");
 }
 
 void AIAvatar::setStatusOverlayEnabled(bool enabled) {
@@ -1109,6 +1133,10 @@ void AIAvatar::onToolCallStatic(const char* toolName) {
 
 void AIAvatar::onVisionStatic() {
     if (!s_instance) return;
+    if (!s_instance->visionEnabled_) {
+        Serial.println("[AIAvatar] vision request ignored: camera disabled");
+        return;
+    }
     s_instance->resetSleepTimer("vision");
     s_instance->leds_.startVisionFlash();
     s_instance->visionRequestPending_ = true;
@@ -1120,6 +1148,13 @@ void AIAvatar::onAcceptedStatic() {
     s_instance->interruptPlaybackForNewResponse();
     s_instance->leds_.startAcceptedFlash();
     if (s_instance->userAcceptedCb_) s_instance->userAcceptedCb_();
+}
+
+void AIAvatar::onErrorStatic(const char* message) {
+    if (!s_instance) return;
+    s_instance->serverProcessing_ = false;
+    if (s_instance->speakerReady_) s_instance->speaker_.requestImmediateStop();
+    if (s_instance->userErrorCb_) s_instance->userErrorCb_(message);
 }
 
 void AIAvatar::onNadeStatic() {

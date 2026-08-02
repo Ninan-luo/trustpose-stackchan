@@ -43,3 +43,4 @@ __pycache__
 recorded_voices
 ttscache
 *.db
+examples/server/models/

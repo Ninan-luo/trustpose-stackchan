@@ -41,6 +41,7 @@ WebSocketClient::WebSocketClient()
       faceCb_(nullptr),
       toolCallCb_(nullptr),
       visionCb_(nullptr),
+      errorCb_(nullptr),
       audioTxBuf_(nullptr),
       audioTxEncodedBuf_(nullptr),
       audioTxEncodedCapacity_(0),
@@ -623,7 +624,14 @@ void WebSocketClient::onEvent(WStype_t type, uint8_t* payload, size_t length) {
                 if (stopCb_) stopCb_();
                 return;
             }
-            if (strcmp(msgType, "error") == 0 || strcmp(msgType, "canceled") == 0) {
+            if (strcmp(msgType, "error") == 0) {
+                if (processingCb_) processingCb_(false);
+                const char* message =
+                    doc["metadata"]["error"] | doc["message"] | "Processing failed";
+                if (errorCb_) errorCb_(message);
+                return;
+            }
+            if (strcmp(msgType, "canceled") == 0) {
                 if (processingCb_) processingCb_(false);
                 return;
             }

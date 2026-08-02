@@ -29,6 +29,7 @@ public:
 
     bool begin(ScreenRenderer& display);
     bool beginMinimal(ScreenRenderer& display);
+    void useClassicRobotFace(bool enabled = true) { classicRobotFace_ = enabled; }
     void update(bool speakerPlaying, float audioRms);
     void setDeferredLoadingEnabled(bool enabled) { deferredLoadingEnabled_ = enabled; }
     bool loadNextDeferredSprite(bool ignoreSchedule = false);
@@ -37,6 +38,8 @@ public:
     }
     void setExpression(Expression expression, uint32_t durationMs = 0);
     void setExpression(const char* faceName, float durationSec = 0.0f);
+    void setEyesClosed(bool closed);
+    void setBlinkingEnabled(bool enabled);
 
     static Expression parseExpression(const char* faceName);
 
@@ -49,15 +52,21 @@ private:
     volatile Expression currentExpression_;
     MouthShape currentMouth_;
     bool blinking_;
+    bool eyesClosed_;
+    bool blinkingEnabled_;
     uint32_t expressionEndMs_;
     uint32_t nextBlinkMs_;
     uint32_t blinkEndMs_;
     uint32_t lazyLoadNextMs_;
     uint8_t lazyLoadStep_;
     bool deferredLoadingEnabled_;
+    bool classicRobotFace_;
     bool started_;
 
     void loadInitialSprites();
+    LGFX_Sprite* createClassicFaceSprite(Expression expression, int w, int h);
+    SpriteLayer createClassicMouthSprite(MouthShape shape, int w, int h);
+    SpriteLayer createClassicBlinkSprite(int w, int h);
     void scheduleBlink(uint32_t now);
     void applyToDisplay();
 };

@@ -7,7 +7,7 @@
 namespace aiavatar {
 
 static constexpr uint32_t kBlinkMinMs = 3000;
-static constexpr uint32_t kBlinkMaxMs = 8000;
+static constexpr uint32_t kBlinkMaxMs = 6000;
 static constexpr uint32_t kBlinkDurationMs = 120;
 static constexpr float kLipsyncHalfThreshold = 0.025f;
 static constexpr float kLipsyncOpenThreshold = 0.075f;
@@ -33,12 +33,15 @@ FaceController::FaceController()
       currentExpression_(Expression::Neutral),
       currentMouth_(MouthShape::None),
       blinking_(false),
+      eyesClosed_(false),
+      blinkingEnabled_(true),
       expressionEndMs_(0),
       nextBlinkMs_(0),
       blinkEndMs_(0),
       lazyLoadNextMs_(0),
       lazyLoadStep_(0),
       deferredLoadingEnabled_(true),
+      classicRobotFace_(false),
       started_(false) {
     for (auto& sprite : faceSprites_) sprite = nullptr;
     for (auto& sprite : mouthSprites_) {
@@ -72,6 +75,20 @@ void FaceController::loadInitialSprites() {
     int w = display_->width();
     int h = display_->height();
 
+    if (classicRobotFace_) {
+        for (uint8_t i = 0; i < static_cast<uint8_t>(Expression::Count); ++i) {
+            faceSprites_[i] = createClassicFaceSprite(static_cast<Expression>(i), w, h);
+        }
+        blinkSprite_ = createClassicBlinkSprite(w, h);
+        mouthSprites_[static_cast<uint8_t>(MouthShape::Half)] =
+            createClassicMouthSprite(MouthShape::Half, w, h);
+        mouthSprites_[static_cast<uint8_t>(MouthShape::Open)] =
+            createClassicMouthSprite(MouthShape::Open, w, h);
+        lazyLoadStep_ = 2 + static_cast<uint8_t>(Expression::Count);
+        Serial.println("[Face] classic StackChan robot face enabled");
+        return;
+    }
+
     faceSprites_[static_cast<uint8_t>(Expression::Neutral)] =
         display_->loadSprite(kFacePaths[static_cast<uint8_t>(Expression::Neutral)], w, h);
     if (!faceSprites_[static_cast<uint8_t>(Expression::Neutral)]) {
@@ -91,6 +108,121 @@ void FaceController::loadInitialSprites() {
 
     lazyLoadStep_ = 0;
     lazyLoadNextMs_ = millis() + 1000;
+}
+
+LGFX_Sprite* FaceController::createClassicFaceSprite(Expression expression, int w, int h) {
+    auto* sprite = new LGFX_Sprite(&M5.Display);
+    if (!sprite) return nullptr;
+    sprite->setColorDepth(16);
+    sprite->setPsram(true);
+    if (!sprite->createSprite(w, h)) {
+        delete sprite;
+        return nullptr;
+    }
+
+    sprite->fillSprite(TFT_BLACK);
+    const int eyeY = h * 42 / 100;
+    const int leftX = w * 29 / 100;
+    const int rightX = w * 71 / 100;
+    const int radius = h * 12 / 100;
+
+    auto drawClosedEye = [&](int cx, int slope) {
+        for (int offset = -2; offset <= 2; ++offset) {
+            sprite->drawLine(cx - radius, eyeY + slope * radius / 4 + offset,
+                             cx, eyeY - slope * radius / 5 + offset, TFT_WHITE);
+            sprite->drawLine(cx, eyeY - slope * radius / 5 + offset,
+                             cx + radius, eyeY + slope * radius / 4 + offset, TFT_WHITE);
+        }
+    };
+
+    if (expression == Expression::Joy) {
+        drawClosedEye(leftX, 1);
+        drawClosedEye(rightX, 1);
+    } else if (expression == Expression::Fun) {
+        drawClosedEye(leftX, 1);
+        sprite->fillCircle(rightX, eyeY, radius, TFT_WHITE);
+    } else {
+        sprite->fillCircle(leftX, eyeY, radius, TFT_WHITE);
+        sprite->fillCircle(rightX, eyeY, radius, TFT_WHITE);
+        if (expression == Expression::Angry) {
+            sprite->fillTriangle(leftX - radius, eyeY - radius,
+                                 leftX + radius, eyeY - radius,
+                                 leftX - radius, eyeY, TFT_BLACK);
+            sprite->fillTriangle(rightX - radius, eyeY - radius,
+                                 rightX + radius, eyeY - radius,
+                                 rightX + radius, eyeY, TFT_BLACK);
+        } else if (expression == Expression::Sorrow) {
+            sprite->fillTriangle(leftX - radius, eyeY - radius,
+                                 leftX + radius, eyeY - radius,
+                                 leftX + radius, eyeY, TFT_BLACK);
+            sprite->fillTriangle(rightX - radius, eyeY - radius,
+                                 rightX + radius, eyeY - radius,
+                                 rightX - radius, eyeY, TFT_BLACK);
+        } else if (expression == Expression::Surprised) {
+            sprite->fillCircle(leftX, eyeY, radius / 2, TFT_BLACK);
+            sprite->fillCircle(rightX, eyeY, radius / 2, TFT_BLACK);
+        }
+    }
+
+    const int mouthX = w / 2;
+    const int mouthY = h * 69 / 100;
+    if (expression == Expression::Surprised) {
+        sprite->fillEllipse(mouthX, mouthY, w * 3 / 100, h * 6 / 100, TFT_WHITE);
+    } else if (expression == Expression::Joy || expression == Expression::Fun) {
+        sprite->fillRoundRect(mouthX - w * 10 / 100, mouthY - 3,
+                              w * 20 / 100, 7, 3, TFT_WHITE);
+    } else {
+        sprite->fillRoundRect(mouthX - w * 8 / 100, mouthY - 2,
+                              w * 16 / 100, 5, 2, TFT_WHITE);
+    }
+    return sprite;
+}
+
+SpriteLayer FaceController::createClassicMouthSprite(MouthShape shape, int w, int h) {
+    auto* sprite = new LGFX_Sprite(&M5.Display);
+    if (!sprite) return {nullptr, 0, 0, ScreenRenderer::kTransparentColor};
+    sprite->setColorDepth(16);
+    sprite->setPsram(true);
+    if (!sprite->createSprite(w, h)) {
+        delete sprite;
+        return {nullptr, 0, 0, ScreenRenderer::kTransparentColor};
+    }
+    sprite->fillSprite(ScreenRenderer::kTransparentColor);
+    const int mouthX = w / 2;
+    const int mouthY = h * 69 / 100;
+    sprite->fillRect(mouthX - w * 18 / 100, mouthY - h * 10 / 100,
+                     w * 36 / 100, h * 20 / 100, TFT_BLACK);
+    if (shape == MouthShape::Half) {
+        sprite->fillRoundRect(mouthX - w * 10 / 100, mouthY - h * 2 / 100,
+                              w * 20 / 100, h * 5 / 100, h * 2 / 100, TFT_WHITE);
+    } else {
+        sprite->fillRoundRect(mouthX - w * 8 / 100, mouthY - h * 5 / 100,
+                              w * 16 / 100, h * 11 / 100, h * 4 / 100, TFT_WHITE);
+    }
+    return {sprite, 0, 0, ScreenRenderer::kTransparentColor};
+}
+
+SpriteLayer FaceController::createClassicBlinkSprite(int w, int h) {
+    auto* sprite = new LGFX_Sprite(&M5.Display);
+    if (!sprite) return {nullptr, 0, 0, ScreenRenderer::kTransparentColor};
+    sprite->setColorDepth(16);
+    sprite->setPsram(true);
+    if (!sprite->createSprite(w, h)) {
+        delete sprite;
+        return {nullptr, 0, 0, ScreenRenderer::kTransparentColor};
+    }
+    sprite->fillSprite(ScreenRenderer::kTransparentColor);
+    const int eyeY = h * 42 / 100;
+    const int radius = h * 12 / 100;
+    const int leftX = w * 29 / 100;
+    const int rightX = w * 71 / 100;
+    sprite->fillRect(leftX - radius - 3, eyeY - radius - 3,
+                     radius * 2 + 6, radius * 2 + 6, TFT_BLACK);
+    sprite->fillRect(rightX - radius - 3, eyeY - radius - 3,
+                     radius * 2 + 6, radius * 2 + 6, TFT_BLACK);
+    sprite->fillRoundRect(leftX - radius, eyeY - 2, radius * 2, 5, 2, TFT_WHITE);
+    sprite->fillRoundRect(rightX - radius, eyeY - 2, radius * 2, 5, 2, TFT_WHITE);
+    return {sprite, 0, 0, ScreenRenderer::kTransparentColor};
 }
 
 bool FaceController::loadNextDeferredSprite(bool ignoreSchedule) {
@@ -154,7 +286,7 @@ void FaceController::update(bool speakerPlaying, float audioRms) {
         changed = true;
     }
 
-    if (currentExpression_ == Expression::Neutral && blinkSprite_.valid()) {
+    if (blinkingEnabled_ && currentExpression_ == Expression::Neutral && blinkSprite_.valid()) {
         if (blinkEndMs_ > 0 && static_cast<int32_t>(now - blinkEndMs_) >= 0) {
             blinkEndMs_ = 0;
             blinking_ = false;
@@ -202,6 +334,27 @@ void FaceController::setExpression(const char* faceName, float durationSec) {
     setExpression(parseExpression(faceName), durationMs);
 }
 
+void FaceController::setEyesClosed(bool closed) {
+    if (eyesClosed_ == closed) return;
+    eyesClosed_ = closed;
+    if (closed) {
+        blinking_ = false;
+        blinkEndMs_ = 0;
+    } else {
+        scheduleBlink(millis());
+    }
+    applyToDisplay();
+}
+
+void FaceController::setBlinkingEnabled(bool enabled) {
+    if (blinkingEnabled_ == enabled) return;
+    blinkingEnabled_ = enabled;
+    blinking_ = false;
+    blinkEndMs_ = 0;
+    if (enabled) scheduleBlink(millis());
+    applyToDisplay();
+}
+
 Expression FaceController::parseExpression(const char* faceName) {
     if (!faceName || !faceName[0]) return Expression::Neutral;
     if (strcasecmp(faceName, "joy") == 0 || strcasecmp(faceName, "happy") == 0) {
@@ -234,7 +387,7 @@ void FaceController::applyToDisplay() {
     }
 
     SpriteLayer blink{nullptr, 0, 0, ScreenRenderer::kTransparentColor};
-    if (blinking_ && currentExpression_ == Expression::Neutral) {
+    if ((blinking_ || eyesClosed_) && currentExpression_ == Expression::Neutral) {
         blink = blinkSprite_;
     }
 

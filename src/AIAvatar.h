@@ -41,6 +41,7 @@ public:
     void cycleVolume();
     bool startPushToTalk();
     void endPushToTalk();
+    void cancelInteraction();
     void sendStop();
     void connectWebSocket();
     void disconnectWebSocket();
@@ -51,6 +52,7 @@ public:
     WebSocketClient& websocket() { return ws_; }
     MicrophoneInput& microphone() { return mic_; }
     SpeakerOutput& speaker() { return speaker_; }
+    CameraController& camera() { return camera_; }
     ScreenRenderer& display() { return display_; }
     FaceController& face() { return face_; }
     LedController& leds() { return leds_; }
@@ -64,6 +66,10 @@ public:
         ws_.setPlaybackAudioConverter(converter);
     }
     void setOpenClawEffectEnabled(bool enabled);
+    void setVisionEnabled(bool enabled) {
+        visionEnabled_ = enabled;
+        if (!enabled) visionRequestPending_ = false;
+    }
 
     bool isConnected() const { return ws_.isConnected(); }
     bool isMicMuted() const { return micMuted_; }
@@ -84,6 +90,7 @@ public:
     void onFinal(FinalTextCallback cb) { userFinalCb_ = cb; }
     void onToolCall(ToolCallCallback cb) { userToolCallCb_ = cb; }
     void onAccepted(SimpleCallback cb) { userAcceptedCb_ = cb; }
+    void onError(TextCallback cb) { userErrorCb_ = cb; }
     void onOverlay(ScreenOverlayCallback cb) { userOverlayCb_ = cb; display_.setDirty(); }
     void setStatusOverlayEnabled(bool enabled);
 
@@ -119,6 +126,7 @@ private:
     volatile bool pttSendPending_;
     volatile bool visionRequestPending_;
     volatile bool wsStopPending_;
+    bool visionEnabled_;
     bool stackChanHardwareEnabled_;
     bool wifiStarted_;
     bool speakerReady_;
@@ -161,6 +169,7 @@ private:
     ToolCallCallback userToolCallCb_;
     SimpleCallback userAcceptedCb_;
     NadeCallback userNadeCb_;
+    TextCallback userErrorCb_;
     ScreenOverlayCallback userOverlayCb_;
 
     static AIAvatar* s_instance;
@@ -205,6 +214,7 @@ private:
     static void onToolCallStatic(const char* toolName);
     static void onVisionStatic();
     static void onAcceptedStatic();
+    static void onErrorStatic(const char* message);
     static void onNadeStatic();
     static void drawOverlayStatic(LGFX_Sprite* canvas);
 };
